@@ -26,6 +26,7 @@ class CandidateDiagnostic(BaseModel):
     out_distance_km: float = 0.0
     back_distance_km: float = 0.0
     total_distance_km: float = 0.0
+    max_straight_line_distance_km: float = 0.0
     overlap_percent: float = 0.0
     rejected: bool
     rejection_reason: str = ""

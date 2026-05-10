@@ -5,6 +5,7 @@ let startLon = null;
 let currentCandidates = [];
 let selectedIndex = -1;
 let valhallaReady = false;
+let routeSegmentCounts = []; // tracks how many leaflet layers each candidate has
 
 // UI refs
 const targetInput = document.getElementById("target-distance");
@@ -17,6 +18,7 @@ const overlapInput = document.getElementById("overlap-threshold");
 const overlapVal = document.getElementById("overlap-val");
 const numRoutesInput = document.getElementById("num-routes");
 const numRoutesVal = document.getElementById("num-routes-val");
+const mapLayerInput = document.getElementById("map-layer");
 const debugModeInput = document.getElementById("debug-mode");
 const generateBtn = document.getElementById("generate-btn");
 const loadingDiv = document.getElementById("loading");
@@ -26,6 +28,8 @@ const routeList = document.getElementById("route-list");
 const debugPanel = document.getElementById("debug-panel");
 const debugSummary = document.getElementById("debug-summary");
 const debugList = document.getElementById("debug-list");
+const debugToggle = document.getElementById("debug-toggle");
+const debugHeader = document.getElementById("debug-header");
 
 // Initialise
 initMap();
@@ -36,6 +40,16 @@ targetInput.addEventListener("input", () => targetVal.textContent = targetInput.
 toleranceInput.addEventListener("input", () => toleranceVal.textContent = toleranceInput.value);
 overlapInput.addEventListener("input", () => overlapVal.textContent = overlapInput.value);
 numRoutesInput.addEventListener("input", () => numRoutesVal.textContent = numRoutesInput.value);
+
+// Map layer switcher
+mapLayerInput.addEventListener("change", () => setTileLayer(mapLayerInput.value));
+
+// Debug panel toggle
+debugToggle.addEventListener("click", () => {
+    debugPanel.classList.toggle("collapsed");
+    debugToggle.textContent = debugPanel.classList.contains("collapsed") ? "+" : "−";
+});
+debugHeader.addEventListener("click", () => debugToggle.click());
 
 // Map click -> set start
 map.on("click", function (e) {
@@ -81,6 +95,7 @@ generateBtn.addEventListener("click", async () => {
     debugList.innerHTML = "";
     currentCandidates = [];
     selectedIndex = -1;
+    routeSegmentCounts = [];
 
     const params = {
         lat: startLat,
@@ -95,13 +110,13 @@ generateBtn.addEventListener("click", async () => {
     };
 
     try {
-        // If debug mode is on, fetch diagnostics first
         if (debugModeInput.checked) {
             try {
                 const diag = await fetchDiagnostics(params);
                 renderDiagnostics(diag);
                 debugPanel.classList.remove("hidden");
-                drawDistanceCircles(startLat, startLon, params.target_km, params.tolerance_km);
+                debugPanel.classList.remove("collapsed");
+                debugToggle.textContent = "−";
                 diag.candidates.forEach((c, i) => {
                     drawWaypoint(c.waypoint_lat, c.waypoint_lon, `WP ${i + 1}`);
                 });
@@ -114,7 +129,11 @@ generateBtn.addEventListener("click", async () => {
         const data = await generateLoop(params);
         currentCandidates = data.candidates || [];
         if (currentCandidates.length === 0) {
-            showError("No valid loops found. Try increasing tolerance or overlap allowance.");
+            let msg = "No valid loops found. Try increasing tolerance or overlap allowance.";
+            if (avoidRoadsInput.checked) {
+                msg += " You may also need to uncheck 'Avoid major roads' if the area has limited footpaths.";
+            }
+            showError(msg);
         } else {
             renderCandidates(currentCandidates);
             sidebar.classList.remove("hidden");
@@ -137,9 +156,10 @@ function renderDiagnostics(diag) {
         const div = document.createElement("div");
         div.className = "debug-candidate" + (c.rejected ? "" : " accepted");
         const title = `Candidate ${i + 1}: ${c.waypoint_lat.toFixed(4)}, ${c.waypoint_lon.toFixed(4)}`;
+        const maxSl = c.max_straight_line_distance_km != null ? `, max straight-line ${c.max_straight_line_distance_km} km` : "";
         const status = c.rejected
-            ? `<div class="debug-candidate-reason">${c.rejection_reason || "Unknown reason"}</div>`
-            : `<div class="debug-candidate-accepted">Accepted! ${c.total_distance_km} km, overlap ${(c.overlap_percent * 100).toFixed(1)}%</div>`;
+            ? `<div class="debug-candidate-reason"><strong>REJECTED:</strong> ${c.rejection_reason || "Unknown reason"}${maxSl}</div>`
+            : `<div class="debug-candidate-accepted"><strong>ACCEPTED</strong> — ${c.total_distance_km} km, overlap ${(c.overlap_percent * 100).toFixed(1)}%${maxSl}</div>`;
         const attempts = (c.attempts || []).map(a =>
             `<div style="font-size:0.7rem;color:#666;margin-left:8px;">${a.leg}: ${a.success ? "OK" : "FAIL"} ${a.distance_km ? a.distance_km + "km" : ""} ${a.error || ""}</div>`
         ).join("");
@@ -150,19 +170,46 @@ function renderDiagnostics(diag) {
 
 function renderCandidates(candidates) {
     routeList.innerHTML = "";
+    routeSegmentCounts = [];
+
     candidates.forEach((cand, i) => {
-        const colour = COLOURS[i % COLOURS.length];
-        drawRoute(cand.geometry, colour, 0.6, 4);
+        // Draw route: segmented if available, else single colour
+        if (cand.segments && cand.segments.length > 0) {
+            drawSegmentedRoute(cand.segments, 0.85, 4);
+            routeSegmentCounts.push(cand.segments.length);
+        } else {
+            const colour = COLOURS[i % COLOURS.length];
+            drawRoute(cand.geometry, colour, 0.7, 4);
+            routeSegmentCounts.push(1);
+        }
 
         const card = document.createElement("div");
         card.className = "route-card";
         card.dataset.index = i;
 
         const title = `Route ${i + 1}`;
-        const stats = `${cand.distance_km} km &middot; ${cand.duration_min} min<br>&uarr; ${cand.elevation_gain_m} m &middot; &darr; ${cand.elevation_loss_m} m`;
+        const straightLine = cand.max_straight_line_distance_km ? ` &middot; max straight-line ${cand.max_straight_line_distance_km} km` : "";
+        const stats = `${cand.distance_km} km &middot; ${cand.duration_min} min &middot; &uarr; ${cand.elevation_gain_m} m &middot; &darr; ${cand.elevation_loss_m} m${straightLine}`;
         const overlapText = cand.overlap_percent > 0
             ? `Overlap: ${(cand.overlap_percent * 100).toFixed(1)}%`
             : "No overlap";
+
+        // Surface breakdown
+        let breakdownHtml = "";
+        if (cand.surface_breakdown && Object.keys(cand.surface_breakdown).length > 0) {
+            breakdownHtml = '<div class="route-breakdown">';
+            Object.entries(cand.surface_breakdown).sort((a, b) => b[1].pct - a[1].pct).forEach(([type, info]) => {
+                const label = type.replace(/_/g, " ");
+                breakdownHtml += `<div class="breakdown-row"><span class="breakdown-dot" style="background:${getColourForType(type)}"></span><span class="breakdown-label">${label}</span><span class="breakdown-pct">${info.pct}%</span><span class="breakdown-km">${info.km} km</span></div>`;
+            });
+            breakdownHtml += "</div>";
+        }
+
+        // Elevation profile chart
+        let chartHtml = "";
+        if (cand.elevation_profile && cand.elevation_profile.length > 1) {
+            chartHtml = `<div class="elevation-chart-container"><canvas id="elevation-chart-${i}" class="elevation-chart"></canvas></div>`;
+        }
 
         card.innerHTML = `
             <div class="route-header">
@@ -171,23 +218,133 @@ function renderCandidates(candidates) {
             </div>
             <div class="route-stats">${stats}</div>
             <div class="route-overlap">${overlapText}</div>
+            ${breakdownHtml}
+            ${chartHtml}
         `;
 
-        card.addEventListener("mouseenter", () => highlightRoute(i));
+        card.addEventListener("mouseenter", () => highlightRouteSet(i, candidates.length));
         card.addEventListener("mouseleave", () => {
-            if (selectedIndex !== i) resetRouteStyles();
-            else highlightRoute(selectedIndex);
+            if (selectedIndex !== i) resetRouteStylesForSet(candidates.length);
+            else setSelectedRouteOpacity(selectedIndex, candidates.length);
         });
         card.addEventListener("click", () => selectCandidate(i));
         routeList.appendChild(card);
     });
 
     fitToRoutes();
+
+    // Render elevation charts after DOM is built
+    candidates.forEach((cand, i) => {
+        if (cand.elevation_profile && cand.elevation_profile.length > 1) {
+            renderElevationChart(`elevation-chart-${i}`, cand.elevation_profile);
+        }
+    });
+}
+
+function renderElevationChart(canvasId, profile) {
+    const canvas = document.getElementById(canvasId);
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+
+    const labels = profile.map(p => p.distance_km.toFixed(1));
+    const data = profile.map(p => p.elevation_m);
+
+    new Chart(ctx, {
+        type: "line",
+        data: {
+            labels: labels,
+            datasets: [{
+                label: "Elevation (m)",
+                data: data,
+                borderColor: "#27ae60",
+                backgroundColor: "rgba(39, 174, 96, 0.1)",
+                fill: true,
+                pointRadius: 0,
+                pointHoverRadius: 4,
+                tension: 0.3,
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    callbacks: {
+                        title: (items) => `Distance: ${items[0].label} km`,
+                        label: (item) => `Elevation: ${item.raw} m`,
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    display: true,
+                    ticks: { font: { size: 9 }, maxTicksLimit: 6 },
+                    grid: { display: false },
+                },
+                y: {
+                    display: true,
+                    ticks: { font: { size: 9 } },
+                    grid: { color: "rgba(0,0,0,0.05)" },
+                }
+            },
+            interaction: {
+                mode: "index",
+                intersect: false,
+            },
+        }
+    });
+}
+
+function getColourForType(type) {
+    const map = {
+        footpath: "#27ae60",
+        track: "#d35400",
+        cycleway: "#2980b9",
+        sidewalk: "#16a085",
+        residential: "#95a5a6",
+        minor_road: "#f39c12",
+        major_road: "#c0392b",
+        motorway: "#8e44ad",
+        other: "#34495e",
+    };
+    return map[type] || "#34495e";
+}
+
+function highlightRouteSet(index, totalRoutes) {
+    let layerIdx = 0;
+    for (let r = 0; r < totalRoutes; r++) {
+        const numSegs = (routeSegmentCounts[r] || 1);
+        for (let s = 0; s < numSegs; s++) {
+            const layer = routeLayers[layerIdx];
+            if (layer) {
+                if (r === index) {
+                    layer.setStyle({ opacity: 1.0, weight: 6 });
+                    layer.bringToFront();
+                } else {
+                    layer.setStyle({ opacity: 0.2, weight: 3 });
+                }
+            }
+            layerIdx++;
+        }
+    }
+}
+
+function resetRouteStylesForSet(totalRoutes) {
+    let layerIdx = 0;
+    for (let r = 0; r < totalRoutes; r++) {
+        const numSegs = (routeSegmentCounts[r] || 1);
+        for (let s = 0; s < numSegs; s++) {
+            const layer = routeLayers[layerIdx];
+            if (layer) layer.setStyle({ opacity: 0.7, weight: 4 });
+            layerIdx++;
+        }
+    }
 }
 
 function selectCandidate(index) {
     selectedIndex = index;
-    highlightRoute(index);
+    setSelectedRouteOpacity(selectedIndex, currentCandidates.length);
     document.querySelectorAll(".route-card").forEach((card, i) => {
         card.classList.toggle("selected", i === index);
     });

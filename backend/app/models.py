@@ -27,6 +27,25 @@ class ScoreBreakdown(BaseModel):
     shape: float
 
 
+class RouteSegment(BaseModel):
+    """A coloured segment of a route with a specific road type."""
+    road_type: str
+    colour: str
+    coordinates: List[List[float]]
+
+
+class SurfaceBreakdown(BaseModel):
+    """Distance and percentage for a single road type."""
+    km: float
+    pct: float
+
+
+class ElevationPoint(BaseModel):
+    """A single point on the elevation profile."""
+    distance_km: float
+    elevation_m: float
+
+
 class RouteCandidate(BaseModel):
     """A single generated loop candidate."""
     id: str
@@ -34,10 +53,14 @@ class RouteCandidate(BaseModel):
     duration_min: int
     elevation_gain_m: float
     elevation_loss_m: float
+    max_straight_line_distance_km: float = 0.0
     overlap_percent: float
     score: float
     score_breakdown: ScoreBreakdown
     geometry: Dict[str, Any]
+    segments: List[RouteSegment] = []
+    surface_breakdown: Dict[str, SurfaceBreakdown] = {}
+    elevation_profile: List[ElevationPoint] = []
 
 
 class GenerateLoopResponse(BaseModel):

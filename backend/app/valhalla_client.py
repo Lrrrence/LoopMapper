@@ -70,6 +70,52 @@ class ValhallaClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def locate(
+        self,
+        lat: float,
+        lon: float,
+        costing: str = "pedestrian",
+        costing_options: Optional[Dict[str, Any]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Snap a lat/lon to the nearest edge on the Valhalla graph.
+
+        Returns the snapped location dict with keys like 'lat', 'lon', 'edge'.
+        Returns None if no nearby edge is found.
+        """
+        payload: Dict[str, Any] = {
+            "locations": [{"lat": lat, "lon": lon}],
+            "costing": costing,
+            "verbose": True,
+        }
+        if costing_options:
+            payload["costing_options"] = costing_options
+        try:
+            resp = await self.client.post(f"{self.base_url}/locate", json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+            # Valhalla /locate returns a top-level list, not a dict
+            if isinstance(data, list) and len(data) > 0:
+                first = data[0]
+                edges = first.get("edges", [])
+                if edges:
+                    e = edges[0]
+                    return {
+                        "lat": e.get("correlated_lat", lat),
+                        "lon": e.get("correlated_lon", lon),
+                        "edge": e,
+                    }
+                nodes = first.get("nodes", [])
+                if nodes:
+                    n = nodes[0]
+                    return {
+                        "lat": n.get("lat", lat),
+                        "lon": n.get("lon", lon),
+                        "node": n,
+                    }
+        except Exception:
+            pass
+        return None
+
     async def health(self) -> bool:
         """Check if Valhalla is reachable by requesting a trivial route."""
         try:

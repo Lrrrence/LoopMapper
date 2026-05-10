@@ -22,6 +22,8 @@ from app.config import (
 )
 from app.models import GenerateLoopRequest, RouteCandidate, ScoreBreakdown
 from app.diagnostics import LoopDiagnostics, CandidateDiagnostic, RouteAttempt
+from app.road_classifier import build_segments
+from app.elevation import fetch_elevations, calculate_gain_loss
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -81,20 +83,6 @@ def extract_geometry(route: Dict[str, Any]) -> List[List[float]]:
     return []
 
 
-def calculate_elevation(geometry: List[List[float]]) -> Tuple[float, float]:
-    """Calculate total elevation gain and loss from 3D coordinates."""
-    gain, loss = 0.0, 0.0
-    for i in range(1, len(geometry)):
-        prev, curr = geometry[i - 1], geometry[i]
-        if len(prev) >= 3 and len(curr) >= 3:
-            delta = curr[2] - prev[2]
-            if delta > 0:
-                gain += delta
-            else:
-                loss += abs(delta)
-    return gain, loss
-
-
 def max_distance_from_start(start_lat: float, start_lon: float, geometry: List[List[float]]) -> float:
     """Find the maximum straight-line distance from start to any point on the route."""
     max_dist = 0.0
@@ -131,10 +119,24 @@ def score_candidate(
     )
 
 
+def _seed_random(request: GenerateLoopRequest) -> None:
+    """Seed Python's random generator so repeated calls with the same params produce identical candidates."""
+    seed = hash((
+        round(request.lat, 5),
+        round(request.lon, 5),
+        round(request.target_km, 2),
+        request.avoid_roads,
+        request.prefer_trails,
+        round(request.overlap_threshold, 3),
+    ))
+    random.seed(seed)
+
+
 async def generate_loops_with_diagnostics(
     request: GenerateLoopRequest, valhalla: ValhallaClient,
 ) -> Tuple[List[RouteCandidate], LoopDiagnostics]:
     """Generate loops and return both candidates and full diagnostics."""
+    _seed_random(request)
     candidates: List[RouteCandidate] = []
     diag_candidates: List[CandidateDiagnostic] = []
     costing_options = build_valhalla_costing(request.prefer_trails, request.avoid_roads)
@@ -160,9 +162,21 @@ async def generate_loops_with_diagnostics(
                 rejection_reason="",
             )
 
+            # Snap candidate waypoint to nearest walkable edge (fallback to raw if locate fails)
+            slat, slon = tlat, tlon
+            snapped = await valhalla.locate(
+                tlat, tlon,
+                costing=costing_options["costing"],
+                costing_options=costing_options.get("costing_options"),
+            )
+            if snapped:
+                slat, slon = snapped["lat"], snapped["lon"]
+                cand_diag.waypoint_lat = slat
+                cand_diag.waypoint_lon = slon
+
             # Out leg
             out_routes = await valhalla.route(
-                waypoints=[[request.lat, request.lon], [tlat, tlon]],
+                waypoints=[[request.lat, request.lon], [slat, slon]],
                 costing=costing_options["costing"],
                 costing_options=costing_options.get("costing_options"),
             )
@@ -179,7 +193,7 @@ async def generate_loops_with_diagnostics(
             out_geometry = extract_geometry(out_route)
             out_summary = out_route.get("summary", {})
             diag_attempts.append(RouteAttempt(
-                waypoint_lat=tlat, waypoint_lon=tlon, leg="out",
+                waypoint_lat=slat, waypoint_lon=slon, leg="out",
                 success=len(out_geometry) > 0,
                 distance_km=round(out_summary.get("length", 0.0), 2),
                 time_sec=out_summary.get("time", 0),
@@ -194,7 +208,7 @@ async def generate_loops_with_diagnostics(
 
             # Back legs
             back_routes = await valhalla.route(
-                waypoints=[[tlat, tlon], [request.lat, request.lon]],
+                waypoints=[[slat, slon], [request.lat, request.lon]],
                 costing=costing_options["costing"],
                 costing_options=costing_options.get("costing_options"),
                 alternates=DEFAULT_ALTERNATES,
@@ -205,7 +219,7 @@ async def generate_loops_with_diagnostics(
                 back_geometry = extract_geometry(back_route)
                 back_summary = back_route.get("summary", {})
                 diag_attempts.append(RouteAttempt(
-                    waypoint_lat=tlat, waypoint_lon=tlon, leg="back",
+                    waypoint_lat=slat, waypoint_lon=slon, leg="back",
                     success=len(back_geometry) > 0,
                     distance_km=round(back_summary.get("length", 0.0), 2),
                     time_sec=back_summary.get("time", 0),
@@ -223,11 +237,38 @@ async def generate_loops_with_diagnostics(
                 back_dist = back_summary.get("length", 0.0)
                 total_dist = out_dist + back_dist
 
+                max_dist = max_distance_from_start(request.lat, request.lon, loop_geometry)
+                cand_diag.max_straight_line_distance_km = round(max_dist / 1000.0, 2)
+
                 if overlap > overlap_thresh:
-                    if not back_accepted:
-                        cand_diag.rejection_reason = f"Overlap {overlap:.1%} exceeds threshold {overlap_thresh:.1%}"
+                    cand_diag.rejected = True
+                    cand_diag.rejection_reason = f"Overlap {overlap:.1%} exceeds threshold {overlap_thresh:.1%}"
                     continue
 
+                # Hard distance filter: reject routes outside target ± tolerance
+                distance_error = abs(total_dist - request.target_km)
+                if distance_error > tolerance:
+                    cand_diag.rejected = True
+                    cand_diag.rejection_reason = f"Distance {total_dist:.1f} km is outside tolerance ({request.target_km} ± {tolerance:.1f} km)"
+                    continue
+
+                # Build segments and check road avoidance before accepting
+                seg_result = await build_segments(
+                    valhalla, loop_geometry,
+                    costing=costing_options["costing"],
+                    costing_options=costing_options.get("costing_options"),
+                )
+                surface_breakdown = seg_result["breakdown"]
+
+                if request.avoid_roads:
+                    major_km = surface_breakdown.get("major_road", {}).get("km", 0.0)
+                    motorway_km = surface_breakdown.get("motorway", {}).get("km", 0.0)
+                    if major_km > 0 or motorway_km > 0:
+                        cand_diag.rejected = True
+                        cand_diag.rejection_reason = f"Contains {major_km:.1f} km major road / {motorway_km:.1f} km motorway (avoid roads enabled)"
+                        continue
+
+                # ALL FILTERS PASSED — mark as truly accepted
                 back_accepted = True
                 cand_diag.rejected = False
                 cand_diag.rejection_reason = ""
@@ -237,8 +278,24 @@ async def generate_loops_with_diagnostics(
                 cand_diag.overlap_percent = round(overlap, 3)
 
                 total_time_min = int((out_summary.get("time", 0) + back_summary.get("time", 0)) / 60)
-                elev_gain, elev_loss = calculate_elevation(loop_geometry)
-                max_dist = max_distance_from_start(request.lat, request.lon, loop_geometry)
+                elevs = await fetch_elevations(loop_geometry)
+                elev_gain, elev_loss = calculate_gain_loss(elevs)
+
+                # Build elevation profile with cumulative distance and coordinates
+                elevation_profile = []
+                cum_dist = 0.0
+                for idx in range(len(loop_geometry)):
+                    if idx > 0:
+                        cum_dist += haversine_m(
+                            loop_geometry[idx - 1][1], loop_geometry[idx - 1][0],
+                            loop_geometry[idx][1], loop_geometry[idx][0],
+                        ) / 1000.0
+                    elevation_profile.append({
+                        "distance_km": round(cum_dist, 2),
+                        "elevation_m": elevs[idx] if idx < len(elevs) else 0.0,
+                        "lat": loop_geometry[idx][1],
+                        "lon": loop_geometry[idx][0],
+                    })
 
                 score, breakdown = score_candidate(
                     actual_km=total_dist, target_km=request.target_km,
@@ -253,11 +310,18 @@ async def generate_loops_with_diagnostics(
                     duration_min=total_time_min,
                     elevation_gain_m=round(elev_gain, 1),
                     elevation_loss_m=round(elev_loss, 1),
+                    max_straight_line_distance_km=round(max_dist / 1000.0, 2),
                     overlap_percent=round(overlap, 3),
                     score=score,
                     score_breakdown=breakdown,
                     geometry={"type": "LineString", "coordinates": loop_geometry},
+                    segments=seg_result["segments"],
+                    surface_breakdown=surface_breakdown,
+                    elevation_profile=elevation_profile,
                 ))
+
+                # Only keep the first valid back route per turnaround to keep diagnostics clean
+                break
 
             if not back_accepted and not cand_diag.rejection_reason:
                 cand_diag.rejection_reason = "Back leg: no valid routes"
@@ -265,7 +329,7 @@ async def generate_loops_with_diagnostics(
             diag_candidates.append(cand_diag)
 
         candidates.sort(key=lambda c: c.score, reverse=True)
-        if len(candidates) >= 1:
+        if len(candidates) >= request.max_results:
             break
 
         # Relax for retry
