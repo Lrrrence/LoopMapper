@@ -33,6 +33,11 @@ const TILE_LAYERS = {
         attribution: '&copy; <a href="https://www.bkg.bund.de/">Bundesamt f&uuml;r Kartographie</a>',
         subdomains: "",
     },
+    opentopo: {
+        url: "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png",
+        attribution: 'Map data: &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, <a href="http://viewfinderpanoramas.org/">SRTM</a> | Map style: &copy; <a href="https://opentopomap.org/">OpenTopoMap</a>',
+        subdomains: "abc",
+    },
 };
 
 let map, startMarker, routeLayers = [], debugLayers = [], currentTileLayer = null;
@@ -114,26 +119,6 @@ function drawWaypoint(lat, lon, label) {
     marker.bindTooltip(label, { permanent: false, direction: "top" });
     debugLayers.push(marker);
     return marker;
-}
-
-function drawDistanceCircles(lat, lon, targetKm, toleranceKm) {
-    const targetCircle = L.circle([lat, lon], {
-        radius: targetKm * 1000,
-        color: "#3498db", weight: 2, fillColor: "#3498db", fillOpacity: 0.05,
-    }).addTo(map);
-    debugLayers.push(targetCircle);
-
-    const innerCircle = L.circle([lat, lon], {
-        radius: (targetKm - toleranceKm) * 1000,
-        color: "#3498db", weight: 1, dashArray: "5, 5", fill: false,
-    }).addTo(map);
-    debugLayers.push(innerCircle);
-
-    const outerCircle = L.circle([lat, lon], {
-        radius: (targetKm + toleranceKm) * 1000,
-        color: "#3498db", weight: 1, dashArray: "5, 5", fill: false,
-    }).addTo(map);
-    debugLayers.push(outerCircle);
 }
 
 function highlightRoute(index) {

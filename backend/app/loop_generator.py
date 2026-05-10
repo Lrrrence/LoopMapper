@@ -9,12 +9,11 @@ from app.valhalla_client import ValhallaClient
 from app.overlap import compute_overlap
 from app.polyline import decode_polyline6
 from app.config import (
-    DEFAULT_NUM_CANDIDATES,
     DEFAULT_ALTERNATES,
     CANDIDATE_JITTER_DISTANCE_FACTOR,
     CANDIDATE_JITTER_ANGLE_DEG,
     CANDIDATE_RADIUS_FACTOR,
-    MAX_RETRIES,
+    MAX_RADIUS_FACTOR,
     RETRY_TOLERANCE_MULTIPLIER,
     RETRY_RADIUS_MULTIPLIER,
     RETRY_OVERLAP_RELAXATION,
@@ -52,16 +51,20 @@ def point_at_distance_bearing(lat: float, lon: float, dist_m: float, bearing_deg
 
 def generate_candidates(
     lat: float, lon: float, target_km: float,
-    num_candidates: int = DEFAULT_NUM_CANDIDATES, radius_factor: float = None,
+    num_candidates: int, radius_factor: float = None,
 ) -> List[Tuple[float, float]]:
     """Generate turnaround point candidates around the start location."""
-    base_radius_m = target_km * 1000 * (radius_factor if radius_factor is not None else CANDIDATE_RADIUS_FACTOR)
+    factor = radius_factor if radius_factor is not None else CANDIDATE_RADIUS_FACTOR
+    base_radius_m = target_km * 1000 * factor
+    max_radius_m = target_km * 1000 * MAX_RADIUS_FACTOR
     candidates = []
     angle_step = 360.0 / num_candidates
     for i in range(num_candidates):
         base_angle = i * angle_step
         angle = base_angle + random.uniform(-CANDIDATE_JITTER_ANGLE_DEG, CANDIDATE_JITTER_ANGLE_DEG)
         radius = base_radius_m * random.uniform(1 - CANDIDATE_JITTER_DISTANCE_FACTOR, 1 + CANDIDATE_JITTER_DISTANCE_FACTOR)
+        if radius > max_radius_m:
+            radius = max_radius_m
         clat, clon = point_at_distance_bearing(lat, lon, radius, angle)
         candidates.append((clat, clon))
     return candidates
@@ -128,6 +131,7 @@ def _seed_random(request: GenerateLoopRequest) -> None:
         request.avoid_roads,
         request.prefer_trails,
         round(request.overlap_threshold, 3),
+        round(request.waypoint_radius_factor, 2),
     ))
     random.seed(seed)
 
@@ -143,12 +147,12 @@ async def generate_loops_with_diagnostics(
 
     tolerance = request.tolerance_km
     overlap_thresh = request.overlap_threshold
-    radius_factor = None
+    radius_factor = request.waypoint_radius_factor
 
-    for attempt in range(MAX_RETRIES + 1):
+    for attempt in range(request.max_retries + 1):
         turnaround_points = generate_candidates(
             request.lat, request.lon, request.target_km,
-            num_candidates=DEFAULT_NUM_CANDIDATES, radius_factor=radius_factor,
+            num_candidates=request.num_candidates, radius_factor=radius_factor,
         )
 
         for idx, (tlat, tlon) in enumerate(turnaround_points):
@@ -335,7 +339,10 @@ async def generate_loops_with_diagnostics(
         # Relax for retry
         tolerance *= RETRY_TOLERANCE_MULTIPLIER
         overlap_thresh = min(1.0, overlap_thresh + RETRY_OVERLAP_RELAXATION)
-        radius_factor = (radius_factor or CANDIDATE_RADIUS_FACTOR) * RETRY_RADIUS_MULTIPLIER
+        radius_factor = min(
+            MAX_RADIUS_FACTOR,
+            radius_factor * RETRY_RADIUS_MULTIPLIER,
+        )
 
     summary = f"Generated {len(diag_candidates)} candidates, found {len(candidates)} valid loops after {attempt + 1} attempt(s)."
     diagnostics = LoopDiagnostics(

@@ -21,13 +21,14 @@ SCORE_WEIGHT_SHAPE = 0.15
 # Retry parameters
 MAX_RETRIES = 2
 RETRY_TOLERANCE_MULTIPLIER = 1.5
-RETRY_RADIUS_MULTIPLIER = 1.25
+RETRY_RADIUS_MULTIPLIER = 1.1
 RETRY_OVERLAP_RELAXATION = 0.05
 
 # Candidate generation
-CANDIDATE_JITTER_DISTANCE_FACTOR = 0.20
+CANDIDATE_JITTER_DISTANCE_FACTOR = 0.25
 CANDIDATE_JITTER_ANGLE_DEG = 15.0
-CANDIDATE_RADIUS_FACTOR = 0.50  # r = target_km * this factor (out ~ target/2, back ~ target/2)
+CANDIDATE_RADIUS_FACTOR = 0.40  # straight-line radius ~ target/2 adjusted for path sinuosity
+MAX_RADIUS_FACTOR = 0.50
 
 
 def build_valhalla_costing(prefer_trails: bool, avoid_roads: bool) -> dict:

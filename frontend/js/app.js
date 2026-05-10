@@ -18,6 +18,13 @@ const overlapInput = document.getElementById("overlap-threshold");
 const overlapVal = document.getElementById("overlap-val");
 const numRoutesInput = document.getElementById("num-routes");
 const numRoutesVal = document.getElementById("num-routes-val");
+const numCandidatesInput = document.getElementById("num-candidates");
+const numCandidatesVal = document.getElementById("num-candidates-val");
+const maxRetriesInput = document.getElementById("max-retries");
+const maxRetriesVal = document.getElementById("max-retries-val");
+const waypointRadiusInput = document.getElementById("waypoint-radius");
+const waypointRadiusVal = document.getElementById("waypoint-radius-val");
+const waypointRadiusKm = document.getElementById("waypoint-radius-km");
 const mapLayerInput = document.getElementById("map-layer");
 const debugModeInput = document.getElementById("debug-mode");
 const generateBtn = document.getElementById("generate-btn");
@@ -40,6 +47,10 @@ targetInput.addEventListener("input", () => targetVal.textContent = targetInput.
 toleranceInput.addEventListener("input", () => toleranceVal.textContent = toleranceInput.value);
 overlapInput.addEventListener("input", () => overlapVal.textContent = overlapInput.value);
 numRoutesInput.addEventListener("input", () => numRoutesVal.textContent = numRoutesInput.value);
+numCandidatesInput.addEventListener("input", () => numCandidatesVal.textContent = numCandidatesInput.value);
+maxRetriesInput.addEventListener("input", () => maxRetriesVal.textContent = maxRetriesInput.value);
+waypointRadiusInput.addEventListener("input", updateWaypointRadiusLabel);
+targetInput.addEventListener("input", updateWaypointRadiusLabel);
 
 // Map layer switcher
 mapLayerInput.addEventListener("change", () => setTileLayer(mapLayerInput.value));
@@ -107,6 +118,9 @@ generateBtn.addEventListener("click", async () => {
         overlap_threshold: parseInt(overlapInput.value) / 100,
         overlap_buffer_m: 15,
         max_results: parseInt(numRoutesInput.value),
+        num_candidates: parseInt(numCandidatesInput.value),
+        max_retries: parseInt(maxRetriesInput.value),
+        waypoint_radius_factor: parseFloat(waypointRadiusInput.value),
     };
 
     try {
@@ -118,7 +132,8 @@ generateBtn.addEventListener("click", async () => {
                 debugPanel.classList.remove("collapsed");
                 debugToggle.textContent = "−";
                 diag.candidates.forEach((c, i) => {
-                    drawWaypoint(c.waypoint_lat, c.waypoint_lon, `WP ${i + 1}`);
+                    const distKm = (map.distance([startLat, startLon], [c.waypoint_lat, c.waypoint_lon]) / 1000).toFixed(2);
+                    drawWaypoint(c.waypoint_lat, c.waypoint_lon, `WP ${i + 1} · ${distKm} km`);
                 });
             } catch (diagErr) {
                 console.error("Diagnostics failed:", diagErr);
@@ -155,7 +170,8 @@ function renderDiagnostics(diag) {
     diag.candidates.forEach((c, i) => {
         const div = document.createElement("div");
         div.className = "debug-candidate" + (c.rejected ? "" : " accepted");
-        const title = `Candidate ${i + 1}: ${c.waypoint_lat.toFixed(4)}, ${c.waypoint_lon.toFixed(4)}`;
+        const distKm = (map.distance([startLat, startLon], [c.waypoint_lat, c.waypoint_lon]) / 1000).toFixed(2);
+        const title = `Candidate ${i + 1}: ${c.waypoint_lat.toFixed(4)}, ${c.waypoint_lon.toFixed(4)} (${distKm} km)`;
         const maxSl = c.max_straight_line_distance_km != null ? `, max straight-line ${c.max_straight_line_distance_km} km` : "";
         const status = c.rejected
             ? `<div class="debug-candidate-reason"><strong>REJECTED:</strong> ${c.rejection_reason || "Unknown reason"}${maxSl}</div>`
@@ -199,7 +215,7 @@ function renderCandidates(candidates) {
         if (cand.surface_breakdown && Object.keys(cand.surface_breakdown).length > 0) {
             breakdownHtml = '<div class="route-breakdown">';
             Object.entries(cand.surface_breakdown).sort((a, b) => b[1].pct - a[1].pct).forEach(([type, info]) => {
-                const label = type.replace(/_/g, " ");
+                const label = getLabelForType(type);
                 breakdownHtml += `<div class="breakdown-row"><span class="breakdown-dot" style="background:${getColourForType(type)}"></span><span class="breakdown-label">${label}</span><span class="breakdown-pct">${info.pct}%</span><span class="breakdown-km">${info.km} km</span></div>`;
             });
             breakdownHtml += "</div>";
@@ -303,12 +319,29 @@ function getColourForType(type) {
         cycleway: "#2980b9",
         sidewalk: "#16a085",
         residential: "#95a5a6",
+        unclassified: "#9b59b6",
         minor_road: "#f39c12",
         major_road: "#c0392b",
         motorway: "#8e44ad",
         other: "#34495e",
     };
     return map[type] || "#34495e";
+}
+
+function getLabelForType(type) {
+    const map = {
+        footpath: "Footpath / trail",
+        track: "Track",
+        cycleway: "Cycleway",
+        sidewalk: "Sidewalk",
+        residential: "Residential / quiet",
+        unclassified: "Unclassified road",
+        minor_road: "Minor road",
+        major_road: "Major road",
+        motorway: "Motorway",
+        other: "Other",
+    };
+    return map[type] || type.replace(/_/g, " ");
 }
 
 function highlightRouteSet(index, totalRoutes) {
@@ -365,6 +398,13 @@ function selectCandidate(index) {
     });
 
     routeList.children[index].appendChild(btn);
+}
+
+function updateWaypointRadiusLabel() {
+    waypointRadiusVal.textContent = waypointRadiusInput.value;
+    const targetKm = parseFloat(targetInput.value);
+    const factor = parseFloat(waypointRadiusInput.value);
+    waypointRadiusKm.textContent = (targetKm * factor).toFixed(1);
 }
 
 function showLoading(show) {

@@ -12,6 +12,7 @@ ROAD_TYPE_COLOURS = {
     "cycleway": "#2980b9",
     "sidewalk": "#16a085",
     "residential": "#95a5a6",
+    "unclassified": "#9b59b6",
     "minor_road": "#f39c12",
     "major_road": "#c0392b",
     "motorway": "#8e44ad",
@@ -24,6 +25,7 @@ ROAD_TYPE_LABELS = {
     "cycleway": "Cycleway",
     "sidewalk": "Sidewalk",
     "residential": "Residential / Quiet",
+    "unclassified": "Unclassified road",
     "minor_road": "Minor Road",
     "major_road": "Major Road",
     "motorway": "Motorway",
@@ -36,7 +38,7 @@ def classify_edge(edge: Dict[str, Any]) -> str:
     use = str(edge.get("use", "")).lower()
     road_class = str(edge.get("road_class", "")).lower()
 
-    if use in ("footway", "path", "pedestrian", "steps"):
+    if use in ("footway", "path", "pedestrian", "steps", "bridleway"):
         return "footpath"
     if use in ("track", "mountain_bike"):
         return "track"
@@ -44,11 +46,13 @@ def classify_edge(edge: Dict[str, Any]) -> str:
         return "cycleway"
     if use == "sidewalk":
         return "sidewalk"
-    if road_class in ("residential", "unclassified", "service", "living_street"):
+    if road_class == "unclassified":
+        return "unclassified"
+    if road_class in ("residential", "living_street"):
         return "residential"
-    if road_class in ("tertiary", "secondary"):
+    if road_class in ("tertiary", "secondary", "tertiary_link", "secondary_link", "service"):
         return "minor_road"
-    if road_class in ("primary", "trunk"):
+    if road_class in ("primary", "trunk", "primary_link", "trunk_link"):
         return "major_road"
     if road_class == "motorway":
         return "motorway"

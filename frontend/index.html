@@ -43,6 +43,21 @@
         </div>
 
         <div class="form-group">
+            <label for="num-candidates">Candidate waypoints: <span id="num-candidates-val">8</span></label>
+            <input type="range" id="num-candidates" min="4" max="24" step="1" value="8">
+        </div>
+
+        <div class="form-group">
+            <label for="max-retries">Retry attempts: <span id="max-retries-val">2</span></label>
+            <input type="range" id="max-retries" min="0" max="5" step="1" value="2">
+        </div>
+
+        <div class="form-group">
+            <label for="waypoint-radius">Waypoint radius: <span id="waypoint-radius-val">0.40</span>&times; target (<span id="waypoint-radius-km">4.0</span> km)</label>
+            <input type="range" id="waypoint-radius" min="0.2" max="0.5" step="0.05" value="0.40">
+        </div>
+
+        <div class="form-group">
             <label for="map-layer">Map style</label>
             <select id="map-layer">
                 <option value="osm">OpenStreetMap Standard</option>
@@ -50,6 +65,7 @@
                 <option value="hot">OpenStreetMap HOT</option>
                 <option value="cyclosm">CyclOSM (Paths &amp; Tracks)</option>
                 <option value="topo">ESRI World Topo</option>
+                <option value="opentopo">OpenTopoMap</option>
                 <option value="topplus">TopPlusOpen Color</option>
             </select>
         </div>

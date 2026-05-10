@@ -17,6 +17,9 @@ class GenerateLoopRequest(BaseModel):
     overlap_threshold: float = Field(DEFAULT_OVERLAP_THRESHOLD, ge=0, le=1, description="Max allowed overlap fraction")
     overlap_buffer_m: float = Field(DEFAULT_OVERLAP_BUFFER_M, ge=0, le=500, description="Buffer distance in metres for overlap detection")
     max_results: int = Field(3, ge=1, le=10, description="Maximum number of loop candidates to return")
+    num_candidates: int = Field(8, ge=4, le=24, description="Number of candidate waypoints to generate per attempt")
+    max_retries: int = Field(2, ge=0, le=5, description="Number of retry attempts with relaxed constraints")
+    waypoint_radius_factor: float = Field(0.4, ge=0.1, le=0.5, description="Waypoint straight-line distance as a fraction of target distance")
 
 
 class ScoreBreakdown(BaseModel):
