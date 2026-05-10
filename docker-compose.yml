@@ -1,0 +1,38 @@
+services:
+  valhalla:
+    image: ghcr.io/valhalla/valhalla:latest
+    container_name: loopmapper-valhalla
+    volumes:
+      - ./valhalla/data:/data
+      - ./valhalla/tiles:/custom_files
+    ports:
+      - "8002:8002"
+    command: |
+      sh -c '
+        if [ ! -f /custom_files/valhalla_tiles.tar ]; then
+          echo "Building Valhalla tiles...";
+          mkdir -p /custom_files/tiles;
+          valhalla_build_tiles -c /custom_files/valhalla.json /data/*.osm.pbf;
+          valhalla_build_extract -c /custom_files/valhalla.json -v;
+          echo "Tile build complete.";
+        else
+          echo "Valhalla tiles already built.";
+        fi;
+        exec valhalla_service /custom_files/valhalla.json
+      '
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    container_name: loopmapper-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+      - ./frontend:/frontend:ro
+    environment:
+      - VALHALLA_URL=http://valhalla:8002
+      - FRONTEND_DIR=/frontend
+    depends_on:
+      - valhalla
+    restart: unless-stopped
